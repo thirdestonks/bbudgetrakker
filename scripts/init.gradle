@@ -1,0 +1,32 @@
+// Two fixes for building on this Windows PC. scripts/apk.mjs hands this file to Gradle.
+
+// 1. Some of React Native's build files have paths longer than 260 characters. The ninja that comes with the
+//    Android SDK can't open those, so use a newer official one (1.13.2, kept in tools/).
+def ninja = System.getProperty('bbudgets.ninja')
+allprojects { project ->
+  ['com.android.application', 'com.android.library'].each { id ->
+    project.plugins.withId(id) {
+      project.android.defaultConfig.externalNativeBuild.cmake.arguments(
+        '-DCMAKE_MAKE_PROGRAM=' + ninja, '-DCMAKE_OBJECT_PATH_MAX=1024')
+    }
+  }
+}
+
+// 2. Connections from here to Maven Central kept dropping, which stalled the build for 30 seconds each time.
+//    Google's official mirror in Asia has the same files.
+def central = 'https://repo.maven.apache.org/maven2'
+def mirror = new URI('https://maven-central-asia.storage-download.googleapis.com/maven2/')
+def useMirror = { repos ->
+  repos.withType(MavenArtifactRepository).configureEach { repo ->
+    if (repo.url?.toString()?.startsWith(central)) repo.url = mirror
+  }
+}
+beforeSettings { settings ->
+  useMirror(settings.buildscript.repositories)
+  useMirror(settings.pluginManagement.repositories)
+  useMirror(settings.dependencyResolutionManagement.repositories)
+}
+allprojects { project ->
+  useMirror(project.buildscript.repositories)
+  useMirror(project.repositories)
+}

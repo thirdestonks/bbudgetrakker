@@ -1,0 +1,61 @@
+{
+  "expo": {
+    "name": "BBudgeTrakker",
+    "slug": "bbudgetrakker",
+    "version": "1.4.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0c0c0c",
+    "android": {
+      "package": "com.bbudgetrakker.app",
+      "versionCode": 5,
+      "adaptiveIcon": {
+        "backgroundImage": "./assets/icon-back.png",
+        "foregroundImage": "./assets/icon-front.png",
+        "monochromeImage": "./assets/icon-mono.png"
+      },
+      "permissions": [
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "android.permission.USE_EXACT_ALARM",
+        "android.permission.REQUEST_INSTALL_PACKAGES"
+      ],
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "./plugins/dark-nav-bar.js",
+      "./plugins/home-wifi.js",
+      "expo-sqlite",
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "node_modules/@expo-google-fonts/barlow-semi-condensed/500Medium/BarlowSemiCondensed_500Medium.ttf",
+            "node_modules/@expo-google-fonts/barlow-semi-condensed/700Bold/BarlowSemiCondensed_700Bold.ttf"
+          ]
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notify.png",
+          "color": "#ffb884"
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "imageWidth": 180,
+          "backgroundColor": "#0c0c0c"
+        }
+      ],
+      "expo-system-ui"
+    ]
+  }
+}

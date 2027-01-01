@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Not exported: another app can only open what the share menu hands it. -->
+    <provider android:name=".AppFile" android:authorities="${applicationId}.share" android:exported="false" android:grantUriPermissions="true" />
+  </application>
+</manifest>
