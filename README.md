@@ -9,10 +9,11 @@ A monthly budget sheet for your phone, built around how one person already budge
 Free, no account needed. Works on Android 7 or newer.
 
 <p>
-  <img src="docs/sheet.png" width="24%" alt="The sheet, with January and February side by side and the balance at the bottom">
-  <img src="docs/typing.png" width="24%" alt="Typing 500 + 300 into one line">
-  <img src="docs/loans.png" width="24%" alt="Loans as cards, each with its due dates and a Paid button">
-  <img src="docs/long-sheet.png" width="24%" alt="The Long sheet, with months below each other">
+  <img src="docs/sheet.png" width="19%" alt="The sheet, with January and February side by side and the balance at the bottom">
+  <img src="docs/typing.png" width="19%" alt="Typing 500 + 300 into one line">
+  <img src="docs/loans.png" width="19%" alt="Loans as cards, each with its due dates and a Paid button">
+  <img src="docs/qr-bank.png" width="19%" alt="The QR Bank, with each bank as a card and one QR open">
+  <img src="docs/long-sheet.png" width="19%" alt="The Long sheet, with months below each other">
 </p>
 
 ## Install it
@@ -34,6 +35,8 @@ To get a newer version later, open the app and go to **Settings → Check for Up
 - **Repeat.** Let an amount like your salary fill in every month after it. You can still change any month on its own.
 - **Loans.** Each loan is a card with its due dates. Tap **Paid** and the payment goes into that month's expenses.
 - **Loan reminders.** You get one 3 days before a due date and one on the day, at 9:00 AM.
+- **QR Bank.** Save the QR of each bank or e-wallet once and open it here, instead of going from app to app. A screenshot is fine: the app finds the QR and cuts off the rest. See them as a wallet of cards or swipe through them, and tap one to fill the screen at full brightness.
+- **Backups.** The app makes one every day you open it. Restore an older day from Settings, or bring your budget to a new phone.
 - **Your own lines.** Add, rename, move or hide them, and put a note on any amount.
 
 Amounts are in Philippine pesos (₱).
@@ -41,8 +44,9 @@ Amounts are in Philippine pesos (₱).
 ## Your data
 
 - Your budget is saved on your phone. There are no ads and no tracking, and the app goes online only when you check for updates.
+- Backups go to **Documents/BBudgeTrakker** on your phone, each with its date and number, and the newest 30 are kept. They hold everything except the QR pictures. They aren't locked, so anyone you send one to can read it.
 - If Google backup is on, Android may keep a copy in your own Google account.
-- Uninstalling the app deletes the budget from your phone.
+- Uninstalling the app deletes the budget, but not the backups. After installing it again, tap **I have a backup** on the first screen. On Android 9 and older the backups are deleted too, so send yourself a copy first.
 
 ## Made with
 

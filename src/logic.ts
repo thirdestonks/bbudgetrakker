@@ -2,8 +2,8 @@
 // Money is whole centavos. Months are '2027-01', dates are '2027-01-15', both in the phone's local time.
 
 export type LineType = 'income' | 'expense';
-/** `view` is how the sheet is laid out; `remind` is 0 when she turned loan reminders off. */
-export type Settings = { name: string; starting_balance: number; first_month: string; view: 'side' | 'long'; remind: number };
+/** `view` is how the sheet is laid out, `qr_view` how the QR Bank is; `remind` is 0 when she turned loan reminders off. */
+export type Settings = { name: string; starting_balance: number; first_month: string; view: 'side' | 'long'; remind: number; qr_view: 'wallet' | 'swipe' };
 export type Line = { id: string; name: string; type: LineType; position: number; hidden: number };
 /** `repeats` is set on amounts that come from an earlier month and were not typed in this one. */
 export type Entry = { id: string; line_id: string; month: string; amount: number; repeats?: true };
@@ -21,6 +21,8 @@ export type Loan = {
   payments_left: number;
   paid: Payment[];
 };
+/** A saved QR. `picture` is the name of its file, or null after a restore: backups don't hold pictures. `used` is when it was last opened. */
+export type Qr = { id: string; name: string; position: number; picture?: string | null; used?: string };
 export type Data = {
   settings: Settings | null;
   lines: Line[];
@@ -29,6 +31,7 @@ export type Data = {
   loans: Loan[];
   /** by line, then by month */
   repeats: Repeat[];
+  qrs: Qr[];
 };
 
 // ---------- dates ----------
@@ -52,6 +55,13 @@ const otherYear = (date: string, today: string) => (date.slice(0, 4) === today.s
 /** 15 January, with the year only when it isn't this year */
 export const longDate = (date: string, today: string) => `${dayOf(date)} ${monthName(date)}${otherYear(date, today)}`;
 export const longMonth = (date: string, today: string) => `${monthName(date)}${otherYear(date, today)}`;
+
+/** today, 9:05 AM */
+export function when(saved: string, now = new Date()) {
+  const d = new Date(saved);
+  const day = dateOf(d) === dateOf(now) ? 'today' : longDate(dateOf(d), dateOf(now));
+  return `${day}, ${d.getHours() % 12 || 12}:${two(d.getMinutes())} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+}
 
 export function addMonths(month: string, n: number) {
   const [y, m] = parts(month);

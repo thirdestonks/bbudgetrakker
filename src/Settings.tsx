@@ -1,13 +1,17 @@
-// Settings: updates, how the sheet is laid out, loan reminders, her lines and sharing the app.
+// Settings: updates, how the sheet is laid out, loan reminders, her lines, backups and sharing the app.
 import { memo, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Animated, Easing, Image, Pressable, ScrollView, StyleSheet, View, useAnimatedValue } from 'react-native';
+import { useBackup } from './backup.ts';
+import { when } from './logic.ts';
 import type { Settings as Saved } from './logic.ts';
 import { OUT, SOFT, between, move, repeat, useKept, useReplay, useSwitch } from './motion.ts';
+import type { Store } from './store.ts';
 import { Bar, Button, C, Icon, Press, T, Tap, useSize } from './ui.tsx';
 import { VERSION, checkForUpdate, downloadUpdate, forgetAnswer, install, tidyUp, useUpdate } from './updates.ts';
 
 type Props = {
+  store: Store;
   /** it is built before it is opened, and stays after it is closed */
   open: boolean;
   settings: Saved;
@@ -16,6 +20,7 @@ type Props = {
   onView: (view: Saved['view']) => void;
   onReminders: (on: boolean) => void;
   onLines: () => void;
+  onBackup: () => void;
   onShare: () => void;
   onClose: () => void;
 };
@@ -25,7 +30,7 @@ const VIEWS = [
   { id: 'long', name: 'Long sheet', art: require('../assets/view-long.png') },
 ] as const;
 
-export const Settings = memo(function Settings({ open, settings, reminders, onView, onReminders, onLines, onShare, onClose }: Props) {
+export const Settings = memo(function Settings({ store, open, settings, reminders, onView, onReminders, onLines, onBackup, onShare, onClose }: Props) {
   // Both wait until the page has slid in or out.
   useEffect(() => {
     const t = setTimeout(open ? tidyUp : forgetAnswer, 600);
@@ -41,8 +46,9 @@ export const Settings = memo(function Settings({ open, settings, reminders, onVi
             <Knob on={reminders} />
           </Row>
           <Row title="Lines" about="Add, rename, move or hide" onPress={onLines}><Icon name="forward" size={24} color={C.soft} /></Row>
+          <BackupRow store={store} onPress={onBackup} />
           <Row title="Share this app" about="By QR code, link or file" onPress={onShare}><Icon name="forward" size={24} color={C.soft} /></Row>
-          <T size={16} color={C.soft} style={s.quiet}>{settings.name}’s budget stays on this phone. The app goes online only when you check for updates.</T>
+          <T size={16} color={C.soft} style={s.quiet}>The app never sends {settings.name}’s budget anywhere. It goes online only when you check for updates.</T>
         </Updates>
       </ScrollView>
     </View>
@@ -60,6 +66,15 @@ export function Row({ title, about, role = 'button', checked, onPress, children 
       </View>
       {children}
     </Tap>
+  );
+}
+
+function BackupRow({ store, onPress }: { store: Store; onPress: () => void }) {
+  const { made, failed } = useBackup(store);
+  return (
+    <Row title="Backup and restore" about={failed ? 'The last backup didn’t work' : made ? `Number ${made.number}, ${when(made.saved)}` : 'Made by itself every day'} onPress={onPress}>
+      <Icon name="forward" size={24} color={C.soft} />
+    </Row>
   );
 }
 

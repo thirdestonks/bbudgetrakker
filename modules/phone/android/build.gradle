@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.bbudgetrakker.phone'
+version = '1.0.0'
+
+android {
+  namespace "com.bbudgetrakker.phone"
+}
+
+dependencies {
+  implementation 'com.google.zxing:core:3.5.4' // reads QR codes, to cut them out of a screenshot
+}

@@ -4,7 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { endBalance, entriesIn, isRepeating, lineTotal, linesIn, noteIn, sheet, startBalance, withRepeats } from './logic.ts';
-import type { Loan } from './logic.ts';
+import type { Data, Loan } from './logic.ts';
+import { DAMAGED, NOT_OURS, TOO_NEW, printOf, readBackup, writeBackup } from './backupFile.ts';
+import type { Backup } from './backupFile.ts';
 import { createStore, HER_LINES } from './store.ts';
 import type { Db } from './store.ts';
 
@@ -90,7 +92,7 @@ test('setup: the salary is the first amount in Job, and nothing else is filled i
   const store = createStore(openDb(), randomUUID);
   store.finishSetup('Mayline', '2027-01', 2000000);
   const d = store.load();
-  assert.deepEqual(d.settings, { name: 'Mayline', starting_balance: 0, first_month: '2027-01', view: 'side', remind: 1 });
+  assert.deepEqual(d.settings, { name: 'Mayline', starting_balance: 0, first_month: '2027-01', view: 'side', remind: 1, qr_view: 'wallet' });
   assert.deepEqual(d.repeats, [{ line_id: d.lines[0].id, month: '2027-02', amounts: [2000000] }]);
   assert.equal(lineTotal(d, d.lines.find((l) => l.name === 'Job')!.id, '2027-01'), 2000000);
   assert.deepEqual([d.entries.length, d.loans.length, endBalance(d, '2027-02')], [1, 0, 2000000]);
@@ -112,7 +114,7 @@ test('updating from 1.0.0 keeps everything typed there', () => {
     PRAGMA user_version = 1;`);
   const store = createStore(db, randomUUID);
   const d = store.load();
-  assert.deepEqual(d.settings, { name: 'Mayline', starting_balance: 500000, first_month: '2027-01', view: 'side', remind: 1 });
+  assert.deepEqual(d.settings, { name: 'Mayline', starting_balance: 500000, first_month: '2027-01', view: 'side', remind: 1, qr_view: 'wallet' });
   assert.deepEqual([endBalance(d, '2027-01'), noteIn(d, 'job', '2027-01'), d.lines.length], [2500000, 'late pay', 2]);
   assert.deepEqual(d.loans, [{ id: 'g', line_id: 'gloan', amount: 120000, due_day: 15, next_due: '2027-02-15', payments_left: 4, paid: [] }]);
   assert.deepEqual(createStore(db, randomUUID).load(), d); // and the upgrade runs only once
@@ -190,7 +192,7 @@ test('repeat: a hidden line stops after this month', () => {
 
 test('updating from 1.1.0 adds repeating without touching anything', () => {
   const { db, store, line } = job();
-  db.execSync('DROP TABLE repeats; PRAGMA user_version = 2;');
+  db.execSync('DROP TABLE repeats; DROP TABLE qrs; DROP TABLE backup; ALTER TABLE settings DROP COLUMN qr_view; PRAGMA user_version = 2;');
   const d = createStore(db, randomUUID).load();
   assert.deepEqual([d.repeats, entriesIn(d, line, '2027-01').map((e) => e.amount), d.loans.length], [[], [2500000], 2]);
   createStore(db, randomUUID).repeat(line, '2027-01', [2500000]);
@@ -326,4 +328,98 @@ test('notes: one per line per month, and clearing one removes it', () => {
 test('the database refuses an amount on a line that does not exist', () => {
   const { store } = fresh();
   assert.throws(() => store.saveAmounts('nope', '2027-01', [100]), /FOREIGN KEY/);
+});
+
+test('QR Bank: add, rename, a new picture, remove and put back', () => {
+  const { store } = fresh();
+  const a = store.saveQr('Landbank', 'a.png');
+  const b = store.saveQr('GCash', 'b.png');
+  store.saveQr('MariBank', 'c.png', store.load().qrs[0]);
+  assert.deepEqual(store.load().qrs.map((q) => [q.id, q.name, q.picture]), [[a, 'MariBank', 'c.png'], [b, 'GCash', 'b.png']]);
+  const [gone] = store.load().qrs;
+  store.removeQr(a);
+  store.saveQr('Maya', 'd.png');
+  store.putQrBack(gone);
+  assert.deepEqual(store.load().qrs.map((q) => q.name), ['MariBank', 'GCash', 'Maya']);
+  store.useQr(b);
+  assert.ok(store.load().qrs[1].used! > store.load().qrs[0].used!);
+});
+
+/** Everything the app can hold, so a backup that forgets something is noticed. */
+function full() {
+  const f = fresh();
+  const { store, id, g } = f;
+  store.saveAmounts(id('Job'), '2027-01', [2000000]);
+  store.repeat(id('Job'), '2027-01', [2000000]);
+  store.stopRepeat(id('Job'), '2027-05');
+  store.saveAmounts(id('Beep Load'), '2027-01', [50000, 30000]);
+  store.saveNote(id('Beep Load'), '2027-01', 'two “loads” ₱');
+  store.setHidden(id('Mobile Load'), true, '2027-01');
+  store.pay(g, '2027-01');
+  store.setView('long');
+  store.setRemind(false);
+  store.setQrView('swipe');
+  store.saveQr('Landbank', 'a.png');
+  return f;
+}
+const noPictures = (d: Data) => ({ ...d, qrs: d.qrs.map(({ id, name, position }) => ({ id, name, position })) });
+
+test('a backup brings everything back on another phone, except the QR pictures', () => {
+  const { store } = full();
+  const before = store.load();
+  const read = readBackup(writeBackup(before, 12, '2027-01-15T01:41:00.000Z')) as Backup;
+  assert.equal(read.number, 12);
+  const other = createStore(openDb(), randomUUID);
+  other.restore(read.data);
+  assert.deepEqual(noPictures(other.load()), noPictures(before));
+  assert.equal(other.load().qrs[0].picture, null);
+  assert.equal(endBalance(withRepeats(other.load(), '2027-06'), '2027-06'), endBalance(withRepeats(before, '2027-06'), '2027-06'));
+  assert.equal(printOf(other.load()), printOf(before)); // so it isn't taken for a change
+  other.unpay(other.load().loans[0].id); // a payment can still be taken back
+});
+
+test('a backup put back on the same phone replaces what is there and keeps the QR pictures', () => {
+  const { store, id } = full();
+  const before = store.load();
+  const file = writeBackup(before, 3, '2027-01-15T01:41:00.000Z');
+  store.saveAmounts(id('Job'), '2027-01', [100]);
+  store.addLine('Bonus', 'income');
+  store.saveQr('GCash', 'b.png');
+  store.removeLoan(store.load().loans[0]);
+  assert.notEqual(printOf(store.load()), printOf(before));
+  store.restore((readBackup(file) as Backup).data);
+  assert.deepEqual(store.load(), before);
+});
+
+test('a broken backup changes nothing', () => {
+  const { store } = full();
+  const before = store.load();
+  const file = writeBackup(before, 3, '2027-01-15T01:41:00.000Z');
+  const broken = (change: (d: any) => void) => {
+    const b = JSON.parse(file);
+    change(b);
+    return readBackup(JSON.stringify(b));
+  };
+  assert.equal(readBackup(''), NOT_OURS);
+  assert.equal(readBackup('null'), NOT_OURS);
+  assert.equal(readBackup('{"app":"Other"}'), NOT_OURS);
+  assert.equal(readBackup(file.slice(0, 900)), DAMAGED);
+  assert.equal(broken((b) => { b.format = 2; }), TOO_NEW);
+  assert.equal(broken((b) => { b.data.settings = null; }), DAMAGED);
+  assert.equal(broken((b) => { b.data.entries[0].amount = '5'; }), DAMAGED);
+  assert.equal(broken((b) => { b.data.entries[0].month = 'January'; }), DAMAGED);
+  assert.equal(broken((b) => { b.data.loans[0].next_due = '2027-13-01'; }), DAMAGED);
+  assert.equal(broken((b) => { delete b.data.qrs; }), DAMAGED);
+  // it looks right, but an amount belongs to a line that isn't there
+  const odd = broken((b) => { b.data.entries[0].line_id = 'nope'; }) as Backup;
+  assert.throws(() => store.restore(odd.data), /FOREIGN KEY/);
+  assert.deepEqual(store.load(), before);
+});
+
+test('the number of the last backup is kept', () => {
+  const { db, store } = fresh();
+  assert.equal(store.made(), null);
+  store.setMade({ number: 1, day: '2027-01-01', saved: 'x', print: 'a', auto: 1 });
+  store.setMade({ number: 2, day: '2027-01-02', saved: 'y', print: 'b', auto: 0 });
+  assert.deepEqual(createStore(db, randomUUID).made(), { number: 2, day: '2027-01-02', saved: 'y', print: 'b', auto: 0 });
 });

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import {
   addMonths, afterPaid, amountsOf, asTyped, beforePaid, centavos, currentMonth, dateOf, daysBetween, dueOn, endBalance,
   finishedBefore, firstDue, linesIn, loanCard, loanCards, longDate, monthMarks, paymentsDue, peso, pickPart, planReminders,
-  pressKey, sheet, startBalance, startTyping, stillToPay, withCommas,
+  pressKey, sheet, startBalance, startTyping, stillToPay, when, withCommas,
 } from './logic.ts';
 import type { Data, Loan, Typing } from './logic.ts';
 
@@ -12,9 +12,9 @@ const loan = (x: Partial<Loan> = {}): Loan => ({
 });
 const line = (id: string, type: 'income' | 'expense', hidden = 0) => ({ id, name: id, type, position: 0, hidden });
 const data = (x: Partial<Data> = {}): Data => ({
-  settings: { name: 'Mayline', starting_balance: 500000, first_month: '2027-01', view: 'side', remind: 1 },
+  settings: { name: 'Mayline', starting_balance: 500000, first_month: '2027-01', view: 'side', remind: 1, qr_view: 'wallet' },
   lines: [line('job', 'income'), line('family', 'expense'), line('gloan', 'expense')],
-  entries: [], notes: [], loans: [], repeats: [], ...x,
+  entries: [], notes: [], loans: [], repeats: [], qrs: [], ...x,
 });
 let n = 0;
 const entry = (line_id: string, month: string, amount: number) => ({ id: String(n++), line_id, month, amount });
@@ -37,6 +37,10 @@ test('money is read and written without floats', () => {
 });
 
 test('dates use the local day', () => {
+  const now = new Date(2027, 0, 15, 20, 0);
+  assert.equal(when(new Date(2027, 0, 15, 0, 5).toISOString(), now), 'today, 12:05 AM');
+  assert.equal(when(new Date(2027, 0, 14, 12, 30).toISOString(), now), '14 January, 12:30 PM');
+  assert.equal(when(new Date(2026, 11, 31, 23, 59).toISOString(), now), '31 December 2026, 11:59 PM');
   assert.equal(dateOf(new Date(2027, 0, 1, 0, 5)), '2027-01-01');
   assert.equal(dateOf(new Date(2027, 11, 31, 23, 59)), '2027-12-31');
   assert.equal(addMonths('2027-12', 1), '2028-01');

@@ -5,17 +5,25 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Animated, AppState, BackHandler, Easing, Keyboard, Linking, StyleSheet, View, useAnimatedValue, useWindowDimensions } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { backUpToday } from './src/backup.ts';
+import type { Backup } from './src/backupFile.ts';
+import { BackupPage } from './src/BackupPage.tsx';
 import { BELOW_NOTE, Keypad, PAD_HIGH } from './src/Keypad.tsx';
 import { Lines } from './src/Lines.tsx';
 import { LoanForm } from './src/LoanForm.tsx';
 import { Loans } from './src/Loans.tsx';
 import {
   START, addMonths, amountsOf, currentMonth, dateOf, entriesIn, isRepeating, monthName, monthOf, monthTitle, monthsBetween, needsAttention, peso,
-  pickPart, planReminders, pressKey, sheet, startTyping, withRepeats,
+  pickPart, planReminders, pressKey, sheet, startTyping, when, withRepeats,
 } from './src/logic.ts';
-import type { Data, Line, LineType, Loan, Settings as Saved, SheetMonth, Typing } from './src/logic.ts';
+import type { Data, Line, LineType, Loan, Qr, Settings as Saved, SheetMonth, Typing } from './src/logic.ts';
 import { LongSheet } from './src/LongSheet.tsx';
 import { IN, SOFT, between, move, same, useKept, useLater, usePage, useSame, useStable, useSwitch } from './src/motion.ts';
+import { phone } from './src/phone.ts';
+import { tidyPictures } from './src/qr.ts';
+import { QrBank, QrFull, QrViewSwitch } from './src/QrBank.tsx';
+import { QrForm } from './src/QrForm.tsx';
+import type { QrEdit } from './src/QrForm.tsx';
 import { askForReminders, clearShown, reminderAccess, scheduleReminders, useTappedReminder } from './src/reminders.ts';
 import type { ReminderAccess } from './src/reminders.ts';
 import { Settings } from './src/Settings.tsx';
@@ -25,9 +33,10 @@ import { Sheet, rowsOf, shown } from './src/Sheet.tsx';
 import type { Glow, SheetHandle, Typed } from './src/Sheet.tsx';
 import { createStore } from './src/store.ts';
 import type { LoanInput, Store } from './src/store.ts';
-import { C, Dashes, Icon, Roll, T, Tap } from './src/ui.tsx';
+import { C, Dashes, Drawer, Icon, Roll, T, Tap, closeTop } from './src/ui.tsx';
 
-type Tab = 'months' | 'loans';
+const TAB = ['months', 'loans', 'qrs'] as const;
+type Tab = (typeof TAB)[number];
 type Toast = { text: string; undo?: () => void };
 
 const AWAY = 5 * 60_000;
@@ -90,6 +99,12 @@ function Budget({ store }: { store: Store }) {
   const [failed, setFailed] = useState(false);
   const setup = usePage(!data.settings, [0], [620]);
   const isNew = useRef(!data.settings).current;
+  /** After a restore everything starts over with what was in the backup. */
+  const [start, setStart] = useState({ n: 0, hello: '' });
+  const restored = useStable((b: Backup) => {
+    setSaved(store.load());
+    setStart(({ n }) => ({ n: n + 1, hello: `Backup number ${b.number} is restored, as it was ${when(b.saved)}.` }));
+  });
 
   /** Every write goes through here: save, then show exactly what the database now holds. */
   const change = useStable((write: () => void) => {
@@ -100,13 +115,18 @@ function Budget({ store }: { store: Store }) {
       worked = false;
     }
     const now = store.load();
-    setSaved((old) => ({ ...now, settings: same(old.settings, now.settings), lines: same(old.lines, now.lines), loans: same(old.loans, now.loans) }));
+    setSaved((old) => ({ ...now, settings: same(old.settings, now.settings), lines: same(old.lines, now.lines), loans: same(old.loans, now.loans), qrs: same(old.qrs, now.qrs) }));
     return worked;
   });
 
   return (
     <View style={{ flex: 1, backgroundColor: C.back }}>
-      {data.settings && <Main store={store} data={data} settings={data.settings} today={today} keyboard={keyboard} isNew={isNew} change={change} onToday={setToday} />}
+      {data.settings && (
+        <Main
+          key={start.n} hello={start.hello} isNew={isNew && !start.n}
+          store={store} data={data} settings={data.settings} today={today} keyboard={keyboard} change={change} onToday={setToday} onRestored={restored}
+        />
+      )}
       {setup.shown && (
         <Animated.View style={[StyleSheet.absoluteFill, { paddingTop: insets.top, backgroundColor: C.back, transform: [{ translateY: between(setup.value, -height - 40, 0) }] }]}>
           <Setup
@@ -114,6 +134,8 @@ function Budget({ store }: { store: Store }) {
             bottom={insets.bottom}
             keyboard={keyboard}
             failed={failed}
+            store={store}
+            onRestored={restored}
             onFinish={(name, salary) => setFailed(!change(() => store.finishSetup(name, monthOf(today), salary)))}
           />
         </Animated.View>
@@ -123,10 +145,11 @@ function Budget({ store }: { store: Store }) {
 }
 
 type MainProps = {
-  store: Store; data: Data; settings: Saved; today: string; keyboard: number; isNew: boolean; change: (write: () => void) => boolean; onToday: (date: string) => void;
+  store: Store; data: Data; settings: Saved; today: string; keyboard: number; isNew: boolean; hello: string;
+  change: (write: () => void) => boolean; onToday: (date: string) => void; onRestored: (b: Backup) => void;
 };
 
-function Main({ store, data, settings, today, keyboard, isNew, change, onToday }: MainProps) {
+function Main({ store, data, settings, today, keyboard, isNew, hello, change, onToday, onRestored }: MainProps) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const first = settings.first_month;
@@ -143,9 +166,11 @@ function Main({ store, data, settings, today, keyboard, isNew, change, onToday }
   const sheetRef = useRef<SheetHandle>(null);
 
   const [tab, setTab] = useState<Tab>('months');
-  const [page, setPage] = useState<'settings' | 'lines' | 'share' | null>(null);
+  const [page, setPage] = useState<'settings' | 'lines' | 'backup' | 'share' | null>(null);
   const [form, setForm] = useState<{ loan?: Loan; n: number } | null>(null);
-  const [toast, setToast] = useState<Toast | null>(null);
+  const [edit, setEdit] = useState<QrEdit | null>(null);
+  const [full, setFull] = useState<Qr | null>(null);
+  const [toast, setToast] = useState<Toast | null>(hello ? { text: hello } : null);
   const [glow, setGlow] = useState<Glow | null>(() => (isNew ? { month: current, line: data.lines[0].id, n: 0 } : null));
   const [access, setAccess] = useState<ReminderAccess | null>(null);
   const [remindersFailed, setRemindersFailed] = useState(false);
@@ -186,6 +211,8 @@ function Main({ store, data, settings, today, keyboard, isNew, change, onToday }
     closeKeypad();
     setPage(null);
     setForm(null);
+    setEdit(null);
+    setFull(null);
     setToast(null);
     setTab(t);
     if (t === 'months') shine();
@@ -206,7 +233,7 @@ function Main({ store, data, settings, today, keyboard, isNew, change, onToday }
     onToday(now);
     setVisits((n) => n + 1);
     // A quick look at another app, say to check an amount, keeps her place.
-    if (leftAt.current && (newMonth || longAway) && !form && !page && Date.now() - reminderTappedAt.current > 2000) {
+    if (leftAt.current && (newMonth || longAway) && !form && !page && !edit && !picking.current && Date.now() - reminderTappedAt.current > 2000) {
       goTo('months');
       goToMonth(monthsBetween(first, currentMonth(data, now)), false);
     }
@@ -216,6 +243,7 @@ function Main({ store, data, settings, today, keyboard, isNew, change, onToday }
       if (state === 'background') {
         leftAt.current = Date.now();
         remindersWait.current?.();
+        backUpToday(store);
       }
       if (state === 'active') comeBack();
     });
@@ -224,6 +252,12 @@ function Main({ store, data, settings, today, keyboard, isNew, change, onToday }
 
   useEffect(() => {
     reminderAccess().then(setAccess, () => setRemindersFailed(true));
+  }, [visits]);
+
+  // Today's backup, once the app has settled. What changes after it is added when she leaves.
+  useEffect(() => {
+    const t = setTimeout(() => backUpToday(store), 4200);
+    return () => clearTimeout(t);
   }, [visits]);
 
   // Setting all reminders again is a lot of work for the phone, so it waits until whatever is moving has stopped.
@@ -259,6 +293,7 @@ function Main({ store, data, settings, today, keyboard, isNew, change, onToday }
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (closeTop()) return true;
       if (page) setPage(page === 'settings' ? null : 'settings');
       else if (form) setForm(null);
       else if (typing) closeKeypad();
@@ -377,6 +412,7 @@ function Main({ store, data, settings, today, keyboard, isNew, change, onToday }
   const setView = useStable((v: Saved['view']) => { save(() => store.setView(v)); });
   const switchReminders = useStable(setReminders);
   const openLines = useStable(() => setPage('lines'));
+  const openBackup = useStable(() => setPage('backup'));
   const openShare = useStable(() => setPage('share'));
   const openSettings = useStable(() => setPage('settings'));
   const closePage = useStable(() => setPage(null));
@@ -404,13 +440,71 @@ function Main({ store, data, settings, today, keyboard, isNew, change, onToday }
     setToast({ text: `${name} removed. Amounts already paid stay in their months.`, undo: () => save(() => store.restoreLoan(loan)) });
   });
 
+  // ---------- QR Bank ----------
+
+  const picking = useRef(false);
+  /** Opens the gallery, then the form with what was picked. */
+  const pickQr = useStable(async (qr?: Qr, name?: string) => {
+    if (picking.current) return;
+    setToast(null);
+    picking.current = true;
+    const from = await phone.pickPicture().catch(() => null);
+    picking.current = false;
+    if (from) setEdit({ n: ++count.current, qr, name, from });
+  });
+  const addQr = useStable(() => { pickQr(); });
+  const pickAgain = useStable((qr: Qr) => { pickQr(qr); });
+  const changeQr = useStable((qr: Qr) => {
+    setToast(null);
+    setEdit({ n: ++count.current, qr });
+  });
+  const closeEdit = useStable(() => {
+    Keyboard.dismiss();
+    setEdit(null);
+  });
+  const closeFull = useStable(() => setFull(null));
+  // Once the card has stopped moving. If it can't be saved, the QR Bank only opens on another one the next time.
+  const useQr = useStable((id: string) => {
+    setTimeout(() => {
+      try {
+        store.useQr(id);
+      } catch {}
+    }, 700);
+  });
+  const setQrView = useStable((v: Saved['qr_view']) => { save(() => store.setQrView(v)); });
+  const saveQr = (name: string, picture: string | null, old?: Qr) => {
+    if (save(() => store.saveQr(name, picture, old))) closeEdit();
+  };
+  const removeQr = (qr: Qr) => {
+    if (!save(() => store.removeQr(qr.id))) return;
+    closeEdit();
+    setToast({ text: `${qr.name} removed.`, undo: () => save(() => store.putQrBack(qr)) });
+  };
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        const gone = tidyPictures(store.load().qrs);
+        if (gone.length) save(() => gone.forEach((q) => store.saveQr(q.name, null, q)));
+      } catch {} // tried again the next time the app opens
+    }, 5200);
+    return () => clearTimeout(t);
+  }, []);
+
   let warning: { text: string; label?: string } | null = null;
   if (remindersFailed) warning = { text: 'Your reminders could not be set. Close the app and open it again.' };
   else if (access && !reminders && data.loans.some((l) => l.payments_left > 0)) warning = { text: 'Reminders are off, so nothing will tell you before a due date.', label: 'Turn on reminders' };
 
   // ---------- drawing ----------
 
-  const side = useSwitch(tab === 'loans', [500]);
+  // The loans lie under the other two, so going straight from the months to the QRs passes over them unseen.
+  const side = useSwitch(tab !== 'months', [500]);
+  const far = useSwitch(tab === 'qrs', [500]);
+  const [qrsBuilt, setQrsBuilt] = useState(false);
+  if (tab === 'qrs' && !qrsBuilt) setQrsBuilt(true);
+  useEffect(() => {
+    const t = setTimeout(() => setQrsBuilt(true), 650);
+    return () => clearTimeout(t);
+  }, []);
   const push = useSwitch(!!page || !!form, [440], [320, SOFT]);
   const rise = useSwitch(!!typing, [460], [240, IN]);
   // While a note is being written, the phone's keyboard covers the number keys, and the rest moves up if that's not enough.
@@ -419,7 +513,7 @@ function Main({ store, data, settings, today, keyboard, isNew, change, onToday }
   useEffect(() => { move(lifted, lift, [220]); }, [lift]);
   const rest = PAD_HIGH - TABS + (long ? FOOT + 2 : 0); // 2 more, or its dashed edge would show above the tabs
 
-  const behind = useLater(useMemo(() => ({ data, months }), [data, months]), tab === 'loans', 1800);
+  const behind = useLater(useMemo(() => ({ data, months }), [data, months]), tab !== 'months', 1800);
   const inFront = (typing && months.find((m) => m.month === typing.month)) || behind.months[index];
   const attention = data.loans.filter((l) => needsAttention(l, today)).length;
   const SheetNow = long ? LongSheet : Sheet;
@@ -428,12 +522,13 @@ function Main({ store, data, settings, today, keyboard, isNew, change, onToday }
   return (
     <>
       <Animated.View
-        importantForAccessibility={page || form ? 'no-hide-descendants' : 'auto'}
+        importantForAccessibility={page || form || edit || full ? 'no-hide-descendants' : 'auto'}
         style={{ flex: 1, paddingTop: insets.top, paddingBottom: TABS + insets.bottom, transform: [{ translateX: between(push, 0, width * -0.22) }] }}
       >
         <View style={s.top}>
-          <Title year={months[index].month.slice(0, 4)} side={side} loans={tab === 'loans'} />
+          <Title year={months[index].month.slice(0, 4)} tab={tab} view={settings.qr_view} onView={setQrView} />
           <BackTo on={tab === 'months' && index !== here && !typing} label={`Back to ${monthName(current)}`} onPress={() => goToMonth(here)} />
+          <AddQr on={tab === 'qrs' && data.qrs.length > 0} onPress={addQr} />
           <Tap onPress={() => { closeKeypad(); setToast(null); setPage('settings'); }} accessibilityLabel="Settings" style={s.gear}>
             <Animated.View style={{ transform: [{ rotate: between(push, '0deg', '120deg') }] }}><Icon name="gear" size={25} /></Animated.View>
           </Tap>
@@ -441,8 +536,24 @@ function Main({ store, data, settings, today, keyboard, isNew, change, onToday }
 
         <View style={{ flex: 1, overflow: 'hidden' }}>
           <Animated.View
+            importantForAccessibility={tab === 'loans' ? 'auto' : 'no-hide-descendants'}
+            style={[StyleSheet.absoluteFill, { transform: [{ translateX: between(side, width, 0) }, { translateX: between(far, 0, -width) }] }]}
+          >
+            <Loans
+              loans={data.loans}
+              lines={data.lines}
+              today={today}
+              month={current}
+              warning={useSame(warning)}
+              onWarning={useStable(() => setReminders(true))}
+              onToggle={togglePaid}
+              onEdit={editLoan}
+              onAdd={useStable(() => editLoan())}
+            />
+          </Animated.View>
+          <Animated.View
             importantForAccessibility={tab === 'months' ? 'auto' : 'no-hide-descendants'}
-            style={[StyleSheet.absoluteFill, { paddingBottom: long ? 0 : FOOT, transform: [{ translateX: between(side, 0, -width) }] }]}
+            style={[StyleSheet.absoluteFill, { paddingBottom: long ? 0 : FOOT, backgroundColor: C.back, transform: [{ translateX: between(side, 0, -width) }] }]}
           >
             <SheetNow
               ref={sheetRef}
@@ -457,20 +568,10 @@ function Main({ store, data, settings, today, keyboard, isNew, change, onToday }
             />
           </Animated.View>
           <Animated.View
-            importantForAccessibility={tab === 'loans' ? 'auto' : 'no-hide-descendants'}
-            style={[StyleSheet.absoluteFill, { transform: [{ translateX: between(side, width, 0) }] }]}
+            importantForAccessibility={tab === 'qrs' ? 'auto' : 'no-hide-descendants'}
+            style={[StyleSheet.absoluteFill, { backgroundColor: C.back, transform: [{ translateX: between(far, width, 0) }] }]}
           >
-            <Loans
-              loans={data.loans}
-              lines={data.lines}
-              today={today}
-              month={current}
-              warning={useSame(warning)}
-              onWarning={useStable(() => setReminders(true))}
-              onToggle={togglePaid}
-              onEdit={editLoan}
-              onAdd={useStable(() => editLoan())}
-            />
+            {qrsBuilt && <QrBank qrs={data.qrs} view={settings.qr_view} onUse={useQr} onAdd={addQr} onPick={pickAgain} onShow={setFull} onChange={changeQr} />}
           </Animated.View>
         </View>
 
@@ -527,10 +628,13 @@ function Main({ store, data, settings, today, keyboard, isNew, change, onToday }
       </Animated.View>
 
       <Slide on={!!page} after={900} pushed={!!page && page !== 'settings'} keyboard={keyboard}>
-        {() => <Settings open={!!page} settings={settings} reminders={reminders} onView={setView} onReminders={switchReminders} onLines={openLines} onShare={openShare} onClose={closePage} />}
+        {() => <Settings store={store} open={!!page} settings={settings} reminders={reminders} onView={setView} onReminders={switchReminders} onLines={openLines} onBackup={openBackup} onShare={openShare} onClose={closePage} />}
       </Slide>
       <Slide on={page === 'lines'} after={1900} keyboard={keyboard}>
         {() => <Lines lines={data.lines} onAdd={addLine} onRename={renameLine} onSwap={swapLines} onHide={hideLine} onClose={openSettings} />}
+      </Slide>
+      <Slide on={page === 'backup'} after={2900} keyboard={keyboard}>
+        {() => <BackupPage store={store} onRestored={onRestored} onClose={openSettings} />}
       </Slide>
       <Slide on={page === 'share'} after={2400} keyboard={keyboard}>
         {() => <ShareApp onClose={openSettings} />}
@@ -538,27 +642,53 @@ function Main({ store, data, settings, today, keyboard, isNew, change, onToday }
       <Slide on={!!form} after={1400} keyboard={keyboard}>
         {() => <LoanForm open={!!form} n={keptForm?.n ?? 0} loan={keptForm?.loan} loans={data.loans} lines={data.lines} today={today} onClose={closeForm} onSave={saveLoan} onRemove={removeLoan} />}
       </Slide>
+      <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { paddingTop: insets.top, paddingBottom: insets.bottom + (edit ? keyboard : 0) }]}>
+        <View pointerEvents="box-none" style={{ flex: 1 }}>
+          <Drawer on={!!edit} onClose={closeEdit}>{edit && <QrForm key={edit.n} edit={edit} qrs={data.qrs} keyboard={keyboard} onPick={pickQr} onSave={saveQr} onRemove={removeQr} />}</Drawer>
+        </View>
+      </View>
+      <QrFull qr={full} onClose={closeFull} />
     </>
   );
 }
 
-/** The year of the month in front, or the name of the other page. */
-function Title({ year, side, loans }: { year: string; side: Animated.Value; loans: boolean }) {
+/** The year of the month in front, or the name of the page, and beside QR Bank the two ways to look at it. */
+function Title({ year, tab, view, onView }: { year: string; tab: Tab; view: Saved['qr_view']; onView: (view: Saved['qr_view']) => void }) {
+  const { width } = useWindowDimensions();
+  const size = width < 345 ? 22 : 27;
   return (
-    <View style={{ flex: 1 }}>
-      <Animated.View
-        accessible
-        accessibilityRole="header"
-        accessibilityLabel={year}
-        importantForAccessibility={loans ? 'no-hide-descendants' : 'yes'}
-        style={{ alignSelf: 'flex-start', opacity: between(side, 1, 0), transform: [{ translateY: between(side, 0, -18) }] }}
-      >
-        <Roll text={year} size={27} />
-      </Animated.View>
-      <Animated.View importantForAccessibility={loans ? 'auto' : 'no-hide-descendants'} style={{ position: 'absolute', opacity: side, transform: [{ translateY: between(side, 18, 0) }] }}>
-        <T bold size={27} accessibilityRole="header">Loans</T>
-      </Animated.View>
+    <View style={{ flex: 1, height: 48 }}>
+      <Swap on={tab === 'months'} from={-18}>
+        <View accessible accessibilityRole="header" accessibilityLabel={year}><Roll text={year} size={27} /></View>
+      </Swap>
+      <Swap on={tab === 'loans'} from={18}><T bold size={27} accessibilityRole="header">Loans</T></Swap>
+      <Swap on={tab === 'qrs'} from={18}>
+        <T bold size={size} accessibilityRole="header">QR Bank</T>
+        <QrViewSwitch view={view} onView={onView} />
+      </Swap>
     </View>
+  );
+}
+
+function Swap({ on, from, children }: { on: boolean; from: number; children: ReactNode }) {
+  const value = useSwitch(on, [500]);
+  return (
+    <Animated.View
+      pointerEvents={on ? 'auto' : 'none'}
+      importantForAccessibility={on ? 'auto' : 'no-hide-descendants'}
+      style={[s.title, { opacity: value, transform: [{ translateY: between(value, from, 0) }] }]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+function AddQr({ on, onPress }: { on: boolean; onPress: () => void }) {
+  const seen = useSwitch(on, [400], [200]);
+  return (
+    <Animated.View pointerEvents={on ? 'auto' : 'none'} importantForAccessibility={on ? 'auto' : 'no-hide-descendants'} style={[s.add, { opacity: seen, transform: [{ scale: between(seen, 0.6, 1) }] }]}>
+      <Tap onPress={onPress} accessibilityLabel="Add a QR" style={s.gear}><Icon name="plus" size={28} color={C.peach} /></Tap>
+    </Animated.View>
   );
 }
 
@@ -573,31 +703,38 @@ function BackTo({ on, label, onPress }: { on: boolean; label: string; onPress: (
 
 function Tabs({ tab, away, bottom, attention, onTab }: { tab: Tab; away: boolean; bottom: number; attention: number; onTab: (tab: Tab) => void }) {
   const { width } = useWindowDimensions();
-  const half = (width - 20) / 2;
-  const right = useSwitch(tab === 'loans', [460]);
+  const third = (width - 20) / 3;
+  const to = TAB.indexOf(tab);
+  const at = useAnimatedValue(to);
+  const was = useRef(to);
+  useEffect(() => {
+    if (was.current !== to) move(at, (was.current = to), [460]);
+  }, [to]);
   const gone = useSwitch(away, [120, Easing.linear], [160, Easing.linear, 90]);
   const badge = useSwitch(attention > 0, [300], [200]);
   const number = useKept(attention || null);
-  const button = (id: Tab, name: string, on: Animated.AnimatedInterpolation<number>, off: Animated.AnimatedInterpolation<number>) => (
-    <Tap
-      onPress={() => onTab(id)}
-      accessibilityRole="tab"
-      accessibilityState={{ selected: tab === id }}
-      accessibilityLabel={id === 'loans' && attention ? `Loans, ${attention} due soon or past due` : name}
-      style={[s.tab, { width: half }]}
-    >
-      {id === 'loans' && <View style={{ width: 20 }} /> /* as wide as the number on the other side, so the name stays in the middle */}
-      <View style={{ alignItems: 'center' }}>
-        <Animated.View style={{ opacity: off }}><T size={18} color={C.soft}>{name}</T></Animated.View>
-        <Animated.View style={[s.over, { opacity: on }]}><T bold size={18} color={C.onPeach}>{name}</T></Animated.View>
-      </View>
-      {id === 'loans' && (
-        <Animated.View style={[s.badge, { opacity: badge, transform: [{ scale: badge }] }]}><T bold size={13} color="#330b0b" maxFontSizeMultiplier={1}>{number ?? ''}</T></Animated.View>
-      )}
-    </Tap>
-  );
-  const isMonths = between(right, 1, 0);
-  const isLoans = between(right, 0, 1);
+  const button = (id: Tab, name: string) => {
+    const i = TAB.indexOf(id);
+    const lit = (here: number, away: number) => at.interpolate({ inputRange: [i - 1, i, i + 1], outputRange: [away, here, away], extrapolate: 'clamp' });
+    return (
+      <Tap
+        onPress={() => onTab(id)}
+        accessibilityRole="tab"
+        accessibilityState={{ selected: tab === id }}
+        accessibilityLabel={id === 'loans' && attention ? `Loans, ${attention} due soon or past due` : name}
+        style={[s.tab, { width: third }]}
+      >
+        {id === 'loans' && <View style={{ width: 20 }} /> /* as wide as the number on the other side, so the name stays in the middle */}
+        <View style={{ alignItems: 'center' }}>
+          <Animated.View style={{ opacity: lit(0, 1) }}><T size={18} color={C.soft}>{name}</T></Animated.View>
+          <Animated.View style={[s.over, { opacity: lit(1, 0) }]}><T bold size={18} color={C.onPeach}>{name}</T></Animated.View>
+        </View>
+        {id === 'loans' && (
+          <Animated.View style={[s.badge, { opacity: badge, transform: [{ scale: badge }] }]}><T bold size={13} color="#330b0b" maxFontSizeMultiplier={1}>{number ?? ''}</T></Animated.View>
+        )}
+      </Tap>
+    );
+  };
   return (
     <Animated.View
       pointerEvents={away ? 'none' : 'auto'}
@@ -605,9 +742,10 @@ function Tabs({ tab, away, bottom, attention, onTab }: { tab: Tab; away: boolean
       accessibilityRole="tablist"
       style={[s.tabs, { height: TABS + bottom, opacity: between(gone, 1, 0) }]}
     >
-      <Animated.View style={[s.pill, { width: half, transform: [{ translateX: between(right, 0, half) }] }]} />
-      {button('months', 'Months', isMonths, isLoans)}
-      {button('loans', 'Loans', isLoans, isMonths)}
+      <Animated.View style={[s.pill, { width: third, transform: [{ translateX: between(at, 0, third) }] }]} />
+      {button('months', 'Months')}
+      {button('loans', 'Loans')}
+      {button('qrs', 'QRs')}
     </Animated.View>
   );
 }
@@ -669,6 +807,8 @@ function ToastBar({ toast, bottom, onClose }: { toast: Toast | null; bottom: num
 
 const s = StyleSheet.create({
   top: { height: 48, flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 14, paddingRight: 6 },
+  title: { position: 'absolute', left: 0, top: 0, height: 48, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  add: { position: 'absolute', right: 52, top: 1 },
   gear: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center' },
   back: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 10 },
   panel: { position: 'absolute', left: 0, right: 0, bottom: 0 },

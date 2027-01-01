@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Animated, Image, PixelRatio, Pressable, StyleSheet, Text, TextInput, View, useAnimatedValue, useWindowDimensions } from 'react-native';
 import type { PressableProps, StyleProp, TextInputProps, TextProps, TextStyle, ViewStyle } from 'react-native';
-import { SOFT, between, move, useReplay, useSwitch } from './motion.ts';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { IN, SOFT, between, move, useKept, usePage, useReplay, useStable, useSwitch } from './motion.ts';
 
 // Green, maroon and peach come from her sheet. The lit ones are for the month in front and for what still needs paying.
 export const C = {
@@ -52,6 +53,8 @@ const ICONS = {
   tick: require('../assets/tick.png'),
   refresh: require('../assets/refresh.png'),
   share: require('../assets/share.png'),
+  pen: require('../assets/pen.png'),
+  plus: require('../assets/plus.png'),
 };
 
 export const Icon = ({ name, size = 24, color = '#fff' }: { name: keyof typeof ICONS; size?: number; color?: string }) => (
@@ -125,6 +128,39 @@ export const Bar = ({ title, onBack }: { title: string; onBack: () => void }) =>
   </View>
 );
 
+const closers: (() => void)[] = [];
+/** What the phone's Back button closes first: whatever lies on top of the pages and was opened last. False if there is nothing. */
+export function closeTop() {
+  closers.at(-1)?.();
+  return closers.length > 0;
+}
+export function useBack(on: boolean, onClose: () => void) {
+  const close = useStable(onClose);
+  useEffect(() => {
+    if (!on) return;
+    closers.push(close);
+    return () => void closers.splice(closers.indexOf(close), 1);
+  }, [on]);
+}
+
+/** Something to answer or fill in, that rises from the bottom over a darker page. The page around it has room for the phone's own bars. */
+export function Drawer({ on, onClose, children }: { on: boolean; onClose: () => void; children: ReactNode }) {
+  const { height } = useSize();
+  const insets = useSafeAreaInsets();
+  const { value, shown } = usePage(on, [460], [280, IN]);
+  const inside = useKept(on ? children : null);
+  useBack(on, onClose);
+  if (!shown) return null;
+  return (
+    <View accessibilityViewIsModal pointerEvents={on ? 'auto' : 'none'} style={{ position: 'absolute', left: 0, right: 0, top: -insets.top, bottom: -insets.bottom, justifyContent: 'flex-end' }}>
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', opacity: between(value, 0, 0.66) }]}>
+        <Pressable onPress={onClose} accessibilityLabel="Close" accessibilityRole="button" style={{ flex: 1 }} />
+      </Animated.View>
+      <Animated.View style={[s.drawer, { paddingBottom: insets.bottom + 12, transform: [{ translateY: between(value, height * 0.7, 0) }] }]}>{inside}</Animated.View>
+    </View>
+  );
+}
+
 // Android draws dashes only when all four sides match, so this is a box of which only the top edge shows.
 export const Dashes = () => <View style={s.dashes}><View style={s.dashBox} /></View>;
 
@@ -193,6 +229,7 @@ const s = StyleSheet.create({
   input: { minHeight: 50, paddingHorizontal: 12, paddingVertical: 0, borderWidth: 3, borderColor: 'transparent', borderRadius: 12, backgroundColor: C.maroon, color: '#fff', fontSize: 21, ...FONT.medium },
   bar: { height: 56, flexDirection: 'row', alignItems: 'center' },
   barBack: { width: 52, height: 56, alignItems: 'center', justifyContent: 'center' },
+  drawer: { paddingHorizontal: 16, paddingTop: 22, borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: '#1b1713' },
   dashes: { height: 2, overflow: 'hidden' },
   dashBox: { height: 12, marginHorizontal: -2, borderWidth: 2, borderStyle: 'dashed', borderColor: '#fff' },
   roll: { flexDirection: 'row', alignItems: 'flex-start', overflow: 'hidden' },

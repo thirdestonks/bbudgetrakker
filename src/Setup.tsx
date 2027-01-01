@@ -1,22 +1,26 @@
-// The first time the app opens: her name and her salary. Nothing is saved until Start.
+// The first time the app opens: her name and her salary, or a backup instead. Nothing is saved until Start.
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Animated, BackHandler, Keyboard, StyleSheet, View, useAnimatedValue } from 'react-native';
+import { pickBackup, restoreBackup } from './backup.ts';
+import type { Backup } from './backupFile.ts';
 import { START, centavos, monthName, pressKey, withCommas } from './logic.ts';
 import type { Typing } from './logic.ts';
 import { Caret, Keys } from './Keypad.tsx';
 import { IN, OUT, between, useSwitch } from './motion.ts';
+import { once } from './phone.ts';
 import { fit } from './Sheet.tsx';
-import { Button, C, Input, T, useSize } from './ui.tsx';
+import type { Store } from './store.ts';
+import { Button, C, Input, Link, T, useSize } from './ui.tsx';
 
 const EMPTY: Typing = { line: START, was: [], parts: [''], at: 0, fresh: false };
 
-export function Setup({ today, bottom, keyboard, failed, onFinish }: {
-  today: string; bottom: number; keyboard: number; failed: boolean; onFinish: (name: string, salary: number) => void;
+export function Setup({ today, bottom, keyboard, failed, store, onFinish, onRestored }: {
+  today: string; bottom: number; keyboard: number; failed: boolean; store: Store; onFinish: (name: string, salary: number) => void; onRestored: (b: Backup) => void;
 }) {
   const { width, text } = useSize();
   const [step, setStep] = useState(1);
-  const [name, setName] = useState('Mayline');
+  const [name, setName] = useState('');
   const [pay, setPay] = useState(EMPTY);
   const green = useAnimatedValue(1);
   const typed = withCommas(pay.parts[0]);
@@ -36,12 +40,25 @@ export function Setup({ today, bottom, keyboard, failed, onFinish }: {
     setStep(2);
   };
 
+  // There is nothing here yet that it could replace, so it goes in without asking.
+  const [problem, setProblem] = useState('');
+  const restore = once(async () => {
+    Keyboard.dismiss();
+    const b = await pickBackup();
+    if (!b) return;
+    const why = typeof b === 'string' ? b : await restoreBackup(store, b);
+    setProblem(why ?? '');
+    if (!why) onRestored(b as Backup);
+  });
+
   return (
     <View style={{ flex: 1 }}>
       <Question on={step === 1} from={-40} bottom={bottom + keyboard}>
         <T bold size={39} accessibilityRole="header" style={s.title}>What’s your name?</T>
-        <Input value={name} onChangeText={setName} accessibilityLabel="Your name" maxLength={24} autoCapitalize="words" returnKeyType="next" onSubmitEditing={ask} style={s.name} />
+        <Input value={name} onChangeText={setName} accessibilityLabel="Your name" maxLength={24} autoCapitalize="words" returnKeyType="next" onSubmitEditing={ask} placeholder="Your name" style={s.name} />
         <View style={{ flex: 1 }} />
+        {problem !== '' && <T size={18} color={C.lateSoft} accessibilityLiveRegion="polite" style={s.problem}>{problem}</T>}
+        <Link center label="I have a backup" onPress={restore} />
         <Button label="Next" disabled={!name.trim()} onPress={ask} style={{ marginHorizontal: 6 }} />
       </Question>
       <Question on={step === 2} from={40} bottom={bottom}>
@@ -77,5 +94,6 @@ const s = StyleSheet.create({
   question: { paddingTop: 52, paddingHorizontal: 10 },
   title: { paddingHorizontal: 6, lineHeight: 42 },
   name: { minHeight: 60, marginTop: 26, marginHorizontal: 6, fontSize: 25, borderRadius: 14 },
+  problem: { paddingHorizontal: 6, textAlign: 'center', lineHeight: 24 },
   pay: { minHeight: 84, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 26, marginHorizontal: 6, paddingHorizontal: 14, borderWidth: 3, borderColor: C.peach, borderRadius: 14, backgroundColor: C.greenLit },
 });

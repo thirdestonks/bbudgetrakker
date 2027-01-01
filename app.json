@@ -2,14 +2,14 @@
   "expo": {
     "name": "BBudgeTrakker",
     "slug": "bbudgetrakker",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0c0c0c",
     "android": {
       "package": "com.bbudgetrakker.app",
-      "versionCode": 5,
+      "versionCode": 6,
       "adaptiveIcon": {
         "backgroundImage": "./assets/icon-back.png",
         "foregroundImage": "./assets/icon-front.png",

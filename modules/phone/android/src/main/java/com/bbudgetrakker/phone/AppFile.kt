@@ -1,4 +1,4 @@
-package com.bbudgetrakker.share
+package com.bbudgetrakker.phone
 
 import android.content.ContentProvider
 import android.content.ContentValues
